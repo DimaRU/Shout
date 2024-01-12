@@ -1,4 +1,4 @@
-// swift-tools-version:5.3
+// swift-tools-version:5.6
 
 import PackageDescription
 
@@ -8,14 +8,14 @@ let package = Package(
         .library(name: "Shout", targets: ["Shout"]),
     ],
     dependencies: [
-        .package(name: "Socket", url: "https://github.com/DimaRU/BlueSocket.git", .branch("master")),
-        .package(name: "CSSH", url: "https://github.com/DimaRU/Libssh2Prebuild.git", .exact("1.9.0+OpenSSL_1_1_1h"))
+        .package(url: "https://github.com/DimaRU/BlueSocket.git", branch: "master"),
+        .package(url: "https://github.com/DimaRU/Libssh2Prebuild.git", exact: "1.11.0-OpenSSL-1-1-1w")
     ],
     targets: [
-        .target(name: "Shout", dependencies: ["CSSH", "Socket"]),
+        .target(name: "Shout", dependencies: [
+            .product(name: "Socket", package: "BlueSocket"),
+            .product(name: "CSSH", package: "Libssh2Prebuild")
+        ]),
         .testTarget(name: "ShoutTests", dependencies: ["Shout"]),
     ]
 )
-#if os(watchOS)
-package.targets.removeAll(where: { $0.name == "ShoutTests"})
-#endif

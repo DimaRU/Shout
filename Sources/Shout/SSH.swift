@@ -49,13 +49,15 @@ public class SSH {
     /// - Parameters:
     ///   - host: the host to connect to
     ///   - port: the port to connect to; default 22
+    ///   - timeout: timeout to use (in msec); default 0
+    ///   - numericHost: Assume host is numeric IP address and don't try resolve
     /// - Throws: SSHError if the SSH session couldn't be created
-    public init(host: String, port: Int32 = 22, numericHost: Bool = false) throws {
+    public init(host: String, port: Int32 = 22, timeout: UInt = 0, numericHost: Bool = false)) throws {
         self.sock = try Socket.create()
         self.session = try Session()
         
         session.blocking = 1
-        try sock.connect(to: host, port: port, numericHost: numericHost)
+        try sock.connect(to: host, port: port, timeout: timeout, numericHost: numericHost)
         try session.handshake(over: sock)
     }
     
