@@ -52,7 +52,7 @@ public class SSH {
     ///   - timeout: timeout to use (in msec); default 0
     ///   - numericHost: Assume host is numeric IP address and don't try resolve
     /// - Throws: SSHError if the SSH session couldn't be created
-    public init(host: String, port: Int32 = 22, timeout: UInt = 0, numericHost: Bool = false)) throws {
+    public init(host: String, port: Int32 = 22, timeout: UInt = 0, numericHost: Bool = false) throws {
         self.sock = try Socket.create()
         self.session = try Session()
         
