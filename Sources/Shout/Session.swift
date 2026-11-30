@@ -25,6 +25,16 @@ class Session {
             libssh2_session_set_blocking(cSession, newValue)
         }
     }
+
+    /// Longest time, in milliseconds, a blocking libssh2 call waits for the server; 0 waits forever
+    var timeout: Int {
+        get {
+            return libssh2_session_get_timeout(cSession)
+        }
+        set(newValue) {
+            libssh2_session_set_timeout(cSession, newValue)
+        }
+    }
     
     init() throws {
         guard Session.initResult == 0 else {
