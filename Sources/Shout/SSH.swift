@@ -39,6 +39,22 @@ public class SSH {
     private let sock: Socket
     
     public var ptyType: PtyType? = nil
+
+    /// Longest time, in milliseconds, a blocking call (handshake, authentication, command, transfer) waits for the server
+    /// before failing with `SSHError.Kind.errorTimeout`; 0 waits forever.
+    ///
+    /// It is libssh2's session timeout: it bounds each wait for the server, not a whole call, so a command that keeps
+    /// writing output is never cut short, but one that stays silent longer than this fails. Set it around the calls to
+    /// bound (an authentication) and back to 0 for long silent commands. After a timeout the session may be out of step
+    /// with the server: discard it.
+    public var sessionTimeout: UInt {
+        get {
+            return UInt(max(0, session.timeout))
+        }
+        set(newValue) {
+            session.timeout = Int(newValue)
+        }
+    }
     
     /// Creates a new SSH session
     ///
@@ -46,12 +62,15 @@ public class SSH {
     ///   - host: the host to connect to
     ///   - port: the port to connect to; default 22
     ///   - timeout: timeout to use (in msec); default 0
+    ///   - sessionTimeout: longest time (in msec) a blocking call, the handshake included, waits for the server; default 0,
+    ///     wait forever. See `sessionTimeout`.
     /// - Throws: SSHError if the SSH session couldn't be created
-    public init(host: String, port: Int32 = 22, timeout: UInt = 0) throws {
+    public init(host: String, port: Int32 = 22, timeout: UInt = 0, sessionTimeout: UInt = 0) throws {
         self.sock = try Socket.create()
         self.session = try Session()
         
         session.blocking = 1
+        session.timeout = Int(sessionTimeout)
         try sock.connect(to: host, port: port, timeout: timeout)
         try session.handshake(over: sock)
     }
