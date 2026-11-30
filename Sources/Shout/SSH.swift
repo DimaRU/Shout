@@ -7,6 +7,9 @@
 
 import Foundation
 import Socket
+#if os(Linux)
+import Glibc
+#endif
 
 /// Manages an SSH session
 public class SSH {
@@ -37,6 +40,7 @@ public class SSH {
     
     let session: Session
     private let sock: Socket
+    private let canceller: Canceller
     
     public var ptyType: PtyType? = nil
 
@@ -65,14 +69,93 @@ public class SSH {
     ///   - sessionTimeout: longest time (in msec) a blocking call, the handshake included, waits for the server; default 0,
     ///     wait forever. See `sessionTimeout`.
     /// - Throws: SSHError if the SSH session couldn't be created
-    public init(host: String, port: Int32 = 22, timeout: UInt = 0, sessionTimeout: UInt = 0) throws {
+    public convenience init(host: String, port: Int32 = 22, timeout: UInt = 0, sessionTimeout: UInt = 0) throws {
+        try self.init(sessionTimeout: sessionTimeout)
+        try open(host: host, port: port, timeout: timeout)
+    }
+
+    /// Creates the socket and the session, not connected yet
+    init(sessionTimeout: UInt) throws {
         self.sock = try Socket.create()
         self.session = try Session()
+        self.canceller = Canceller(socket: sock)
         
         session.blocking = 1
         session.timeout = Int(sessionTimeout)
+    }
+
+    /// Connects the socket and runs the SSH handshake
+    func open(host: String, port: Int32, timeout: UInt) throws {
         try sock.connect(to: host, port: port, timeout: timeout)
         try session.handshake(over: sock)
+    }
+
+    /// Connects to a remote server and opens an SSH session, like `init(host:port:timeout:sessionTimeout:)`, in a way the
+    /// calling task can cancel: cancelling it interrupts the handshake (see `perform(_:)`).
+    ///
+    /// The TCP connect itself is only bounded by `timeout`: a connection that isn't established yet can't be interrupted.
+    ///
+    /// - Throws: `CancellationError` if the task was cancelled, SSHError if the session couldn't be created
+    @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+    public static func connect(host: String, port: Int32 = 22, timeout: UInt = 0, sessionTimeout: UInt = 0) async throws -> SSH {
+        let ssh = try SSH(sessionTimeout: sessionTimeout)
+
+        try await ssh.perform { try $0.open(host: host, port: port, timeout: timeout) }
+
+        return ssh
+    }
+
+    /// Whether `cancel()` was called. A cancelled session can't be used any more.
+    public var isCancelled: Bool {
+        return canceller.isCancelled
+    }
+
+    /// Interrupts the blocking call running on this session, from any thread, and makes every later call fail.
+    ///
+    /// libssh2 can't be interrupted, so this shuts the socket down (it isn't closed, so its descriptor can't be reused under
+    /// the running call): the call waiting for the server wakes up and fails as if the server had gone away. The session is
+    /// unusable afterwards; discard it. Calling it again does nothing.
+    public func cancel() {
+        canceller.cancel()
+    }
+
+    /// Runs blocking work on this session (authentication, commands, transfers) so that the calling task can cancel it.
+    ///
+    /// The work runs on its own thread, not on the Swift concurrency pool, which it would otherwise block. When the task is
+    /// cancelled, `cancel()` interrupts the call in progress and this throws `CancellationError`, whatever error the call
+    /// itself ended with. A task already cancelled doesn't start the work.
+    ///
+    /// - Parameter body: the blocking work, given this session
+    /// - Returns: what `body` returns
+    /// - Throws: `CancellationError` if the task was cancelled, otherwise what `body` throws
+    @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+    public func perform<T>(_ body: @escaping (SSH) throws -> T) async throws -> T {
+        if Task.isCancelled {
+            cancel()
+        }
+
+        if isCancelled {
+            throw CancellationError()
+        }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+                let thread = Thread {
+                    let result = Result { try body(self) }
+
+                    if self.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        continuation.resume(with: result)
+                    }
+                }
+
+                thread.name = "Shout.SSH.perform"
+                thread.start()
+            }
+        } onCancel: { [canceller] in
+            canceller.cancel()
+        }
     }
     
     /// Authenticate the session using a public/private key pair
@@ -248,4 +331,36 @@ public class SSH {
         return try session.openSftp()
     }
     
+}
+
+/// The part of a session another thread may touch: the cancelled flag and the socket to shut down.
+///
+/// The descriptor is read when cancelling, not kept: connecting can replace the socket's descriptor, and shutting down a
+/// stale one would hit whatever reused that number.
+private final class Canceller: @unchecked Sendable {
+    private let lock = NSLock()
+    private let socket: Socket
+    private var cancelled = false
+
+    init(socket: Socket) {
+        self.socket = socket
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        let alreadyCancelled = cancelled
+        cancelled = true
+        lock.unlock()
+
+        if alreadyCancelled == false {
+            _ = shutdown(socket.socketfd, Int32(SHUT_RDWR))
+        }
+    }
 }
